@@ -14,6 +14,8 @@
 	  <% p = row['p'] %>
 	  % if p['error']:
 	  <tr class="error">
+	  % elif not p['completed']:
+	  <tr class="warning">
 	  % else:
 	  <tr class="success">
 	  % endif
@@ -25,7 +27,7 @@
 		% endif
 		</td>
 		<td>${'<br>'.join(p['to'])}</td><td>${p['subject']}</td>
-		<td>${p['added']}</td><td>${p['completed']}</td><td>${p['error']}</td>
+		<td>${p['added']}</td><td>${p['completed'] or 'Pending'}</td><td>${p['error']}</td>
 	  </tr>
 	% endfor
 	</table>

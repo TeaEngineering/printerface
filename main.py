@@ -12,7 +12,7 @@ import mailer
 from mailer import JobMailer
 from docparser import DocParser
 from stationery import DocFormatter
-from printing import getPrinters, printFile
+from printing import getPrinters
 import printing
 import printstatus
 import derived
@@ -45,6 +45,7 @@ web_dir = os.path.join(base_dir, 'web')
 jobs = []
 mailqueue = JobMailer(100)
 uploadqueue = uploader.WebUploader()
+printqueue = printing.PrintQueue()
 derivedcache = derived.DerivedCache()
 
 # seed some 'system' accounts
@@ -160,8 +161,8 @@ def autoPrint(job):
 			for (dockey, doc) in job['groupfiles'].items():
 				if doc:
 					try:
-						printFile(pdfdir + doc, printer )
-						print( 'auto printing: Document %s sent to printer %s' % (doc, printer))
+						printqueue.append(pdfdir + doc, printer)
+						print( 'auto printing: Document %s queued for printer %s' % (doc, printer))
 					except Exception as e:
 						# recorded in the print history; carry on with the other documents
 						print( 'auto printing: Document %s NOT sent to printer %s: %s' % (doc, printer, e))
@@ -511,12 +512,12 @@ def printfn(query_string='', postreq=None, resp=None):
 	printer = postreq.get('printer', [''])[0]
 	if docf and printer:
 		try:
-			printFile(pdfdir + docf, printer)
+			printqueue.append(pdfdir + docf, printer)
 			key = postreq.get('key', [next(iter(job['groupfiles']))[0]])[0]
 			return Redirect('/pdf?' + urllib.parse.urlencode({'name': job['name'], 'key': key, 'printed': printer}))
 		except Exception as e:
 			traceback.print_exc(file=sys.stdout)
-			return doMessage(title='Printing', message='The document was not printed: %s<br>Source: %s sent to printer %s<br>' % (html.escape(str(e)), html.escape(str(docf)), html.escape(printer)))
+			return doMessage(title='Printing', message='The document was not queued for printing: %s<br>Source: %s sent to printer %s<br>' % (html.escape(str(e)), html.escape(str(docf)), html.escape(printer)))
 	return doMessage(title='Printing', message='Could not find the document, or a problem printing it! Source: %s sent to printer %s<br>' % (html.escape(str(docf)), html.escape(printer)))
 
 def company_info():
@@ -657,11 +658,11 @@ def pdf(query_string=dict(), postreq=None, resp=None):
 		except ValueError:
 			uploading = 0
 		if uploading:
-			email_outcome = 'Queued %d document%s for the website. %s listed under "Uploaded from this job" once done.' % (uploading, '' if uploading == 1 else 's', 'It is' if uploading == 1 else 'They are')
+			email_outcome = 'Queued %d document%s for the website. %s listed under "Uploaded from this job", as Pending until the website has answered.' % (uploading, '' if uploading == 1 else 's', 'It is' if uploading == 1 else 'They are')
 		elif queued:
-			email_outcome = 'Queued the email to %d recipient%s. It is listed under "Sent from this job" once it has gone.' % (queued, '' if queued == 1 else 's')
+			email_outcome = 'Queued the email to %d recipient%s. It is listed under "Sent from this job", as Pending until it has gone.' % (queued, '' if queued == 1 else 's')
 		elif query_string.get('printed'):
-			email_outcome = 'Sent the document to printer %s.' % html.escape(query_string['printed'][0])
+			email_outcome = 'Queued the document for printer %s. It is listed under "Printed from this job", as Pending until CUPS has accepted it.' % html.escape(query_string['printed'][0])
 
 	# the suggested subject and body come from the template for this type of document (or the default template)
 	email_subject_default, email_body_default = '', ''
@@ -824,6 +825,7 @@ async def serve():
 	"""Run the LPD receiver and the web server on one event loop until interrupted."""
 	mailqueue.start()
 	uploadqueue.start()
+	printqueue.start()
 	lpd = await LpdServer(saveJob, ip='', port=int(config.get('Main', 'lpd_port'))).start()
 	http = await HttpServer(path_handlers, web_dir, port=int(config.get('Main', 'http_port'))).start()
 	stopping = asyncio.Event()
@@ -853,6 +855,7 @@ async def serve():
 		sys.stdout.flush()
 		raise
 	finally:
+		await printqueue.close()
 		printing.printlog.flush()
 		await uploadqueue.close()
 		uploadqueue.log.flush()

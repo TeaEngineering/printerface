@@ -1,5 +1,6 @@
 # The website upload queue: the wire format against a throwaway local server, retry behaviour, and the record kept.
 import asyncio
+import os
 import email
 import http.server
 import json
@@ -107,6 +108,35 @@ class TestWire(unittest.TestCase):
 		(rec,) = self.log.records
 		self.assertEqual('failed', rec['outcome'])
 		self.assertIn('could not reach', rec['error'])
+
+	def test_a_queued_document_is_pending_until_the_website_answers(self):
+		async def go():
+			up = WebUploader(log=self.log)
+			up.append(item('5'))
+			before = [(r['outcome'], r['pending'], r['docnum']) for r in self.log.records]
+			full = WebUploader(queuesz=1, log=UploadLog(None, limit=5))
+			full.append(item('1'))
+			with self.assertRaises(asyncio.QueueFull):
+				full.append(item('2'))
+			up.start()
+			await up.close(10)
+			return before, full
+		before, full = asyncio.run(go())
+		self.assertEqual([('pending', True, '5')], before)
+		self.assertEqual(1, len(full.log.records))                      # the refused one was never listed
+		self.assertEqual(('created', False), (self.log.records[0]['outcome'], self.log.records[0]['pending']))
+		self.assertTrue(self.log.dirty)
+
+	def test_a_pending_record_is_failed_when_loaded_after_a_restart(self):
+		import tempfile
+		with tempfile.TemporaryDirectory() as d:
+			path = os.path.join(d, 'u.pickle')
+			log = UploadLog(path, limit=5)
+			log.add(dict(job='j', outcome='pending', pending=True, error=None))
+			log.flush()
+			rec = UploadLog(path, limit=5).records[0]
+		self.assertEqual(('failed', False), (rec['outcome'], rec['pending']))
+		self.assertIn('not finished', rec['error'])
 
 	def test_the_next_document_goes_after_a_failure(self):
 		FakeSite.replies = [(400, '{}'), (201, '{}')]
