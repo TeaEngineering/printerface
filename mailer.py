@@ -66,6 +66,12 @@ class JobMailer(object):
 		while len(self.results) > self.resultLimit:
 				self.results.pop()
 
+		# anything still queued when the last run stopped was never sent
+		for r in self.results:
+			if r.get('completed') is None:
+				r['completed'] = datetime.datetime.now()
+				r['error'] = 'not sent: the server stopped before this was sent'
+
 	def start(self):
 		"""Begin sending. Needs the running event loop."""
 		self.task = asyncio.get_running_loop().create_task(self.run())
@@ -81,11 +87,15 @@ class JobMailer(object):
 			self.task = None
 
 	def append(self, job):
-		"""Queue an email. Raises asyncio.QueueFull if too many are waiting."""
+		"""Queue an email. It is listed in the results straight away, with no `completed` time until it has been
+		sent. Raises asyncio.QueueFull if too many are waiting."""
 		job['added'] = datetime.datetime.now()
 		job['completed']=None
 		job['status']=None
+		job['error']=None
 		self.queue.put_nowait( job )
+		self.results.insert(0, job)
+		del self.results[self.resultLimit:]
 
 	def send(self, work):
 		"""Send one queued email (blocking: runs in a worker thread) and record the outcome on it."""
@@ -108,9 +118,6 @@ class JobMailer(object):
 				print('mailq: Got work ' + repr(work))
 				await asyncio.to_thread(self.send, work)
 				print('mailq: finished ' + repr(work))
-				self.results.insert(0, work)
-				if len(self.results) > self.resultLimit:
-					self.results.pop()
 				self.pickleResults()
 			except asyncio.CancelledError:
 				raise
@@ -221,6 +228,29 @@ class TestJobMailer(unittest.TestCase):
 		self.assertTrue(all(r['error'] is None and r['completed'] for r in m.results))
 		with open(pickle_file, 'rb') as f:
 			self.assertEqual(['c', 'b', 'a'], [r['subject'] for r in pickle.load(f)])
+
+	def test_a_queued_email_is_listed_as_pending_until_sent(self):
+		async def go():
+			m = self.mailer()
+			m.append(self.job('waiting'))
+			before = [(r['subject'], r['completed'], r['error']) for r in m.results]
+			m.start()
+			await m.close()
+			return before, m
+		before, m = asyncio.run(go())
+		self.assertEqual([('waiting', None, None)], before)
+		self.assertIsNotNone(m.results[0]['completed'])
+		self.assertEqual(1, len(m.results))
+
+	def test_an_email_unsent_at_a_restart_is_marked_failed(self):
+		async def go():
+			m = self.mailer()
+			m.append(self.job('never'))
+			m.pickleResults()
+			return JobMailer(10)
+		m = asyncio.run(go())
+		self.assertIn('not sent', m.results[0]['error'])
+		self.assertIsNotNone(m.results[0]['completed'])
 
 	def test_a_failure_is_recorded_and_the_next_still_goes(self):
 		def sender(subject):

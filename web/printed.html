@@ -14,6 +14,8 @@
 	  <% p = row['p'] %>
 	  % if p['error']:
 	  <tr class="error">
+	  % elif p.get('pending'):
+	  <tr class="warning">
 	  % else:
 	  <tr class="success">
 	  % endif
@@ -26,7 +28,7 @@
 			<span class="muted">${p['file'] | h}</span>
 		% endif
 		</td>
-		<td>${p['printer'] | h}</td><td>${p['request_id'] or '' | h}</td><td>${p['error'] or '' | h}</td>
+		<td>${p['printer'] | h}</td><td>${'Pending' if p.get('pending') else p['request_id'] or '' | h}</td><td>${p['error'] or '' | h}</td>
 	  </tr>
 	% endfor
 	</table>

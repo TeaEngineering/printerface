@@ -34,6 +34,10 @@ class UploadLog(printing.PrintLog):
 	def __init__(self, path=None, limit=None):
 		super().__init__(path, limit if limit is not None else config.getint('Web', 'result_count'))
 
+	def interrupted(self, record):
+		super().interrupted(record)
+		record['outcome'] = 'failed'
+
 
 def settings():
 	"""(base_url, api_key); both blank when the feature is off."""
@@ -130,8 +134,12 @@ class WebUploader(object):
 			self.task = None
 
 	def append(self, item):
-		"""Queue one document. Raises asyncio.QueueFull if too many are waiting."""
+		"""Queue one document. It is in the upload history, with the outcome 'pending', from now until the website has
+		answered. Raises asyncio.QueueFull if too many are waiting."""
+		item['record'] = dict(job=item['job'], key=item['key'], kind=item['kind'], account=item['account'], docnum=item['docnum'],
+			added=datetime.datetime.now(), outcome='pending', status=None, error=None, pending=True)
 		self.queue.put_nowait(item)
+		self.log.add(item['record'])
 
 	def attempt(self, item):
 		"""One try (blocking: runs in a worker thread): (outcome, status, message, retry)."""
@@ -155,11 +163,13 @@ class WebUploader(object):
 					if not retry:
 						break
 				print('upload: %s %s -> %s %s' % (item['kind'], item['docnum'], outcome, message or ''))
-				self.log.add(dict(job=item['job'], key=item['key'], kind=item['kind'], account=item['account'], docnum=item['docnum'],
-					added=datetime.datetime.now(), outcome=outcome, status=status, error=message if outcome == 'failed' else None))
+				item['record'].update(outcome=outcome, status=status, error=message if outcome == 'failed' else None)
 			except asyncio.CancelledError:
 				raise
-			except Exception:
+			except Exception as e:
 				traceback.print_exc()
+				item['record'].update(outcome='failed', error=repr(e))
 			finally:
+				item['record'].update(pending=False)
+				self.log.dirty = True
 				self.queue.task_done()

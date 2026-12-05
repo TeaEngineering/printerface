@@ -21,6 +21,8 @@
 	  <% u = row['u'] %>
 	  % if u['error']:
 	  <tr class="error">
+	  % elif u.get('pending'):
+	  <tr class="warning">
 	  % else:
 	  <tr class="success">
 	  % endif
@@ -31,7 +33,7 @@
 			<span class="muted" title="This job is no longer loaded">${u['job'] | h} / ${u['key'] | h}</span>
 		% endif
 		</td>
-		<td>${u['kind'] | h} ${u['docnum'] | h}</td><td>${u['outcome'] | h}</td><td>${u['error'] or '' | h}</td>
+		<td>${u['kind'] | h} ${u['docnum'] | h}</td><td>${'Pending' if u.get('pending') else u['outcome'] | h}</td><td>${u['error'] or '' | h}</td>
 	  </tr>
 	% endfor
 	</table>

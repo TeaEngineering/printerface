@@ -116,7 +116,7 @@ class TestPrinterface(unittest.TestCase):
 			os.makedirs(x, exist_ok=True)
 		# Nothing in these tests may print. Delivery notes and pick lists are auto-printed (defaults.cfg), which
 		# would run lpr: on a machine without CUPS that fails, and on one with a printer called HP_TONY it would print.
-		cls.print_patch = mock.patch.object(main, 'printFile')
+		cls.print_patch = mock.patch.object(main.printqueue, 'append')
 		cls.printed = cls.print_patch.start()
 		# likewise the Printers page: lpstat is only ever the canned text, never the machine's own CUPS
 		cls.lpstat_patch = mock.patch.object(printstatus, 'run_lpstat', return_value=printstatus.SAMPLE)
@@ -710,7 +710,7 @@ class TestPrinterface(unittest.TestCase):
 	def test_printing_is_a_post_that_redirects(self):
 		from unittest import mock
 		j = self.send_invoice()
-		with mock.patch.object(main, 'printFile') as printed:
+		with mock.patch.object(main.printqueue, 'append') as printed:
 			r, body = self.get('/print?name=%s&key=ACC001&printer=default' % j['name'])      # the old kind of link
 			self.assertEqual(200, r.status)
 			printed.assert_not_called()
@@ -724,7 +724,7 @@ class TestPrinterface(unittest.TestCase):
 			self.assertTrue(printed.call_args[0][0].endswith('-ACC001.pdf'))
 			self.assertEqual('default', printed.call_args[0][1])
 			for _ in range(2):
-				self.assertIn(b'Sent the document to printer default.', self.get(location)[1])
+				self.assertIn(b'Queued the document for printer default.', self.get(location)[1])
 			printed.assert_called_once()
 			# the job page offers printers through a POST form, not links
 			r, body = self.get('/pdf?name=%s&key=ACC001' % j['name'])
@@ -757,7 +757,7 @@ class TestPrinterface(unittest.TestCase):
 				self.assertEqual(303, r.status)
 				self.assertEqual('/pdf?name=%s&key=ACC001&uploading=2' % j['name'], r.getheader('Location'))
 				deadline = time.time() + 10
-				while len(main.uploadqueue.log.for_job(j['name'])) < 2 and time.time() < deadline:
+				while (len(main.uploadqueue.log.for_job(j['name'])) < 2 or any(r['pending'] for r in main.uploadqueue.log.for_job(j['name']))) and time.time() < deadline:
 					time.sleep(0.05)
 				self.assertEqual(['502', '501'], [rec['docnum'] for rec in main.uploadqueue.log.for_job(j['name'])])
 				self.assertEqual({('https://stage.example/', 'tok')}, {(b, k) for _, b, k in sent})
@@ -802,6 +802,47 @@ class TestPrinterface(unittest.TestCase):
 		self.assertNotIn(b'job-19990101-000000&', body)
 		self.assertIn(b'HTTP 400 bad', body)
 
+	def test_queued_uploads_and_prints_are_listed_as_pending_at_once(self):
+		import threading
+		gate = threading.Event()
+		self.addCleanup(gate.set)
+		async def start():
+			main.uploadqueue.transport = lambda item, base, key: (gate.wait(10) and (201, '{}'))
+			main.uploadqueue.start()
+		j = self.send_invoice(pages=1, totals=['144.00'], net='120.00', vat='24.00')
+		url = '/pdf?name=%s&key=ACC001' % j['name']
+		with mock.patch.object(uploader, 'settings', lambda: ('https://stage.example/', 'tok')):
+			self.thread.call(start())
+			try:
+				self.post('/pdf', name=j['name'], key='ACC001', action='upload')
+				body = self.get(url)[1].decode()
+				self.assertIn('Uploaded from this job', body)
+				self.assertRegex(body, r'<tr class="warning">\s*<td>[^<]*</td>\s*<td><a [^>]*>[^<]*</a></td>\s*<td>Pending</td>')
+				self.assertIn('location.reload', body)                  # the page looks again while something is pending
+				self.assertIn('Pending', self.get('/uploads')[1].decode())
+				gate.set()
+				deadline = time.time() + 10
+				while any(r['pending'] for r in main.uploadqueue.log.for_job(j['name'])) and time.time() < deadline:
+					time.sleep(0.05)
+				body = self.get(url)[1].decode()
+				self.assertNotIn('Pending', body)
+				self.assertNotIn('location.reload', body)
+				self.assertIn('<td>created</td>', body)
+			finally:
+				gate.set()
+				self.thread.call(main.uploadqueue.close())
+		# printing and email: a queued item is in the history before anything has been done to it
+		printing.printlog.add({'job': j['name'], 'key': 'ACC001', 'file': 'x', 'printer': 'OFFICE_MFP', 'request_id': None,
+			'added': datetime.now(), 'error': None, 'pending': True})
+		self.assertIn('<td>Pending</td>', self.get(url)[1].decode())
+		self.assertIn('Pending', self.get('/printed')[1].decode())
+		mailer_results = globals()["mailer_results"]()
+		mailer_results.insert(0, dict(to=['a@x.com'], body='b', subject='waiting', attachment=main.pdfdir + 'x/%s-ACC001.pdf' % j['name'],
+			added=datetime.now(), completed=None, status=None, error=None))
+		self.addCleanup(mailer_results.pop, 0)
+		self.assertIn('Pending', self.get(url)[1].decode())
+		self.assertIn('Pending', self.get('/sent')[1].decode())
+
 	def test_documents_of_the_auto_upload_types_are_uploaded_on_arrival(self):
 		sent = []
 		async def start():
@@ -823,7 +864,7 @@ class TestPrinterface(unittest.TestCase):
 				wait_for(1)
 				self.assertEqual(['6001'], [i['docnum'] for i in sent])
 				deadline = time.time() + 10
-				while not main.uploadqueue.log.for_job(j['name']) and time.time() < deadline:      # recorded just after the transport returns
+				while any(r['pending'] for r in main.uploadqueue.log.for_job(j['name'])) and time.time() < deadline:      # settled just after the transport returns
 					time.sleep(0.05)
 				self.assertEqual('created', main.uploadqueue.log.for_job(j['name'])[0]['outcome'])
 				self.send_invoice(jtype='Delvnote')             # not a listed kind
@@ -1073,10 +1114,10 @@ class TestPrinterface(unittest.TestCase):
 
 	def test_a_refused_print_says_why(self):
 		j = self.send_invoice()
-		with mock.patch.object(main, 'printFile', side_effect=printing.PrintError('lp: no such queue <x>')):
+		with mock.patch.object(main.printqueue, 'append', side_effect=RuntimeError('queue <full>')):
 			r, body = self.post('/print', name=j['name'], key='ACC001', printer='nope')
 		self.assertEqual(200, r.status)
-		self.assertIn(b'was not printed: lp: no such queue &lt;x&gt;', body)
+		self.assertIn(b'was not queued for printing: queue &lt;full&gt;', body)
 
 	def test_the_address_book_only_changes_on_a_post(self):
 		self.send_invoice()
