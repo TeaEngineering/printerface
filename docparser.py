@@ -250,6 +250,8 @@ class DocParser(object):
 		for i, line in enumerate(lines):
 			if "\f" in line:
 				# Skip summary pages (if printed)
+				if len(lines) <= line_from + 2:
+					continue
 				if not 'STOCK TO BE PICKED  (SUMMARY)' in lines[line_from+2]:
 					fs = []
 					field(fs, line_from+6,0,w=100,t='data',h=i-(line_from+6))
