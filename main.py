@@ -405,7 +405,20 @@ def sent(query_string='', resp=None):
 		ref = mailer.job_ref(p.get('attachment'))
 		# only jobs still in memory can be opened; for older ones the name is shown without a link
 		rows.append(dict(p=p, job=ref[0] if ref else None, key=ref[1] if ref else None, loaded=bool(ref and ref[0] in loaded)))
-	return ( template_lookup.get_template("/sent.html").render(rows=rows, total=len(results)), 'text/html')
+	return ( template_lookup.get_template("/sent.html").render(rows=rows, total=len(results), sent_id=mailer.item_id), 'text/html')
+
+def sent_item(query_string='', resp=None, subpath=None):
+	"""One sent email as it went: the recipients, subject, text and the name of the PDF attached, with the mail
+	server's answer if it was recorded. Nothing here can be changed."""
+	subpath = subpath or ''
+	item = mailer.find_item(mailqueue.results, subpath)
+	if not item:
+		return doMessage(title='Sent email not found', message='There is no sent email %s in the history, which only goes back as far as '
+			'[Gmail] result_count. <a href="/sent">Sent emails</a>' % (html.escape(subpath) or '(none given)'))
+	ref = mailer.job_ref(item.get('attachment'))
+	loaded = bool(ref and ref[0] in set(j['name'] for j in jobs))
+	return ( template_lookup.get_template("/sent_item.html").render(item=item, id=subpath, job=ref[0] if ref else None, key=ref[1] if ref else None,
+		loaded=loaded, filename=os.path.basename(item.get('attachment') or '')), 'text/html')
 
 def printed(query_string='', resp=None):
 	results = printing.printlog.records    # newest first
@@ -694,7 +707,7 @@ def pdf(query_string=dict(), postreq=None, resp=None):
 		template_docnum = pages[0].get('doc_num', '').strip()
 
 	return ( template_lookup.get_template("/pdf.html").render(printers=getPrinters(), job=job, key=key, email_templ=email_body_default, email_subject_default=email_subject_default, ticked=typed['ticked'] if typed else None,
-		template_kind=template_kind, template_warning=template_warning, template_docnum=template_docnum, sent_from_this_job=sent_from_this_job, printed_from_this_job=printed_from_this_job, uploaded_from_this_job=uploaded_from_this_job, can_upload=can_upload,
+		template_kind=template_kind, template_warning=template_warning, template_docnum=template_docnum, sent_from_this_job=sent_from_this_job, sent_id=mailer.item_id, printed_from_this_job=printed_from_this_job, uploaded_from_this_job=uploaded_from_this_job, can_upload=can_upload,
 		email_body_url='/email_body?' + urllib.parse.urlencode({'name': job['name'], 'key': key}),
 		email_dest=email_dest, email_outcome=email_outcome, email_error=email_error), 'text/html')
 
@@ -809,6 +822,7 @@ path_handlers = {
 	'/pdf':pdf,
 	'/pdf_file': pdf_file,
 	'/sent':sent,
+	'/sent/':sent_item,
 	'/printed':printed,
 	'/uploads':uploads,
 	'/print' : printfn,
