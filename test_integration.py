@@ -636,6 +636,49 @@ class TestPrinterface(unittest.TestCase):
 		finally:
 			mailer_results()[:] = original
 
+	def test_a_sent_email_has_its_own_page(self):
+		j = self.send_invoice(doc_num='779')
+		name = j['name']
+		made_here = main.pdfdir + '2026/ACC001/%s-ACC001.pdf' % name
+		stamp = lambda n: datetime(2026, 11, 19, 12, 0, n, 5)
+		sent = dict(self.fake_sent(made_here, 'Invoice <779>', to=['ann@x.com']), added=stamp(1), completed=stamp(2),
+			body='Dear Ann,\nthe invoice <b>is</b> attached.', sender='accounts@x.com', response='250 2.0.0 OK 1760 abc - gsmtp',
+			refused={'bob@x.com': '550 no such <user>'})
+		old = dict(self.fake_sent(made_here, 'before responses were kept'), added=stamp(3), completed=stamp(4), body='old text')
+		failed = dict(self.fake_sent(made_here, 'failed one', error='smtp down'), added=stamp(5), body='x')
+		pending = dict(self.fake_sent(made_here, 'queued one'), added=stamp(6), completed=None, body='x')
+		original = list(mailer_results())
+		try:
+			mailer_results()[:] = [pending, failed, old, sent]
+			link = '/sent/%s' % mailer.item_id(sent)
+			self.assertEqual('/sent/20261119120001000005', link)
+			# listed on the Sent Emails page (with an envelope icon) and on the job page, by subject
+			for page, icon in (('/sent', '<i class="icon-envelope"></i> '), ('/pdf?name=%s&key=ACC001' % name, '')):
+				self.assertIn(('<a href="%s" title="See what was sent">%sInvoice &lt;779&gt;</a>' % (link, icon)).encode(), self.get(page)[1], page)
+			sent_page = self.get('/sent')[1]
+			self.assertIn(b'<th>Queued</th>', sent_page)
+			self.assertNotIn(b'<th>Added</th>', sent_page)
+			r, body = self.get(link)
+			text = body.decode()
+			self.assertEqual(200, r.status)
+			for expected in ['<strong>Sent</strong> 19 Nov 2026 12:00:02', 'accounts@x.com', 'ann@x.com', 'Invoice &lt;779&gt;',
+					'Dear Ann,\nthe invoice &lt;b&gt;is&lt;/b&gt; attached.', '<code>250 2.0.0 OK 1760 abc - gsmtp</code>',
+					'bob@x.com: 550 no such &lt;user&gt;', '%s-ACC001.pdf</a>' % name, 'href="/pdf?name=%s&amp;key=ACC001"' % name]:
+				self.assertIn(expected, text)
+			self.assertNotIn('<b>is</b>', text)
+			# one sent before the server's answer was kept says so; a failed and a pending one say that
+			self.assertIn('Not recorded', self.get('/sent/%s' % mailer.item_id(old))[1].decode())
+			failed_page = self.get('/sent/%s' % mailer.item_id(failed))[1].decode()
+			self.assertIn('<strong>Not sent.</strong> smtp down', failed_page)
+			self.assertIn('No answer', failed_page)
+			self.assertIn('<strong>Pending.</strong>', self.get('/sent/%s' % mailer.item_id(pending))[1].decode())
+			# no such email: a message, not a crash
+			r, body = self.get('/sent/20000101000000000000')
+			self.assertEqual(200, r.status)
+			self.assertIn(b'There is no sent email 20000101000000000000', body)
+		finally:
+			mailer_results()[:] = original
+
 	def test_several_invoices_for_one_account_make_one_email(self):
 		# two invoices for one account in one print run, as for VAD101: one PDF, one email
 		j = self.send_invoice(doc_nums=['777', '778'], totals=['\xa3569.73', '\xa344.92'])

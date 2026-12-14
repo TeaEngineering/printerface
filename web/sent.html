@@ -9,7 +9,7 @@
 	% endif
 
 	<table class="table table-striped table-condensed" style="font-size: 11px; line-height: 15px;">
-		<tr><th>Document</th><th>To</th><th>Subject</th><th>Added</th><th>Finished</th><th>Problems?</th></tr>
+		<tr><th>Document</th><th>To</th><th>Subject</th><th>Queued</th><th>Finished</th><th>Problems?</th></tr>
 	% for row in rows:
 	  <% p = row['p'] %>
 	  % if p['error']:
@@ -26,7 +26,7 @@
 			<span class="muted" title="This job is no longer loaded">${row['job'] | h} / ${row['key'] | h}</span>
 		% endif
 		</td>
-		<td>${'<br>'.join(p['to'])}</td><td><a href="/sent/${sent_id(p) | u}" title="See what was sent">${p['subject'] | h}</a></td>
+		<td>${'<br>'.join(p['to'])}</td><td><a href="/sent/${sent_id(p) | u}" title="See what was sent"><i class="icon-envelope"></i> ${p['subject'] | h}</a></td>
 		<td>${p['added']}</td><td>${p['completed'] or 'Pending'}</td><td>${p['error']}</td>
 	  </tr>
 	% endfor
