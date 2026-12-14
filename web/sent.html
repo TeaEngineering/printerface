@@ -26,7 +26,7 @@
 			<span class="muted" title="This job is no longer loaded">${row['job'] | h} / ${row['key'] | h}</span>
 		% endif
 		</td>
-		<td>${'<br>'.join(p['to'])}</td><td>${p['subject']}</td>
+		<td>${'<br>'.join(p['to'])}</td><td><a href="/sent/${sent_id(p) | u}" title="See what was sent">${p['subject'] | h}</a></td>
 		<td>${p['added']}</td><td>${p['completed'] or 'Pending'}</td><td>${p['error']}</td>
 	  </tr>
 	% endfor

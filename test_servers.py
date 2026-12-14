@@ -173,8 +173,11 @@ class TestHttp(unittest.TestCase):
 			import io
 			return (io.BytesIO(b'%PDF-1.4 data'), 'application/pdf')
 
+		def item(query_string=None, resp=None, subpath=None):
+			return ('item %s' % subpath, 'text/plain')
+
 		cls.loop = LoopThread()
-		cls.server = cls.loop.call(HttpServer({'/echo': echo, '/broken': broken, '/blob': blob, '/missing': missing}, cls.webroot, ip='127.0.0.1', port=0).start())
+		cls.server = cls.loop.call(HttpServer({'/echo': echo, '/broken': broken, '/blob': blob, '/missing': missing, '/item/': item}, cls.webroot, ip='127.0.0.1', port=0).start())
 
 	@classmethod
 	def tearDownClass(cls):
@@ -224,6 +227,14 @@ class TestHttp(unittest.TestCase):
 		self.assertEqual(404, self.request('GET', '/missing')[0].status)
 		self.assertEqual(404, self.request('POST', '/missing', 'a=1')[0].status)
 		self.assertEqual(200, self.request('GET', '/echo')[0].status)
+
+	def test_a_path_ending_in_a_slash_is_a_prefix_that_is_given_the_rest(self):
+		self.assertEqual(b'item 20261119120000000000', self.request('GET', '/item/20261119120000000000')[1])
+		self.assertEqual('item a b/c', self.request('GET', '/item/a%20b/c')[1].decode())      # unquoted, may hold a slash
+		self.assertEqual(200, self.request('HEAD', '/item/x')[0].status)
+		self.assertEqual(b'item None', self.request('GET', '/item/')[1])                       # the bare prefix is an ordinary exact path
+		self.assertEqual(404, self.request('POST', '/item/x', 'a=1')[0].status)               # GET only
+		self.assertEqual(404, self.request('GET', '/itemx')[0].status)
 
 	def test_unknown_paths_and_methods(self):
 		self.assertEqual(404, self.request('GET', '/nothing')[0].status)

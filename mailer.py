@@ -30,6 +30,18 @@ def job_ref(attachment):
 	m = _job_ref.search(attachment or '')
 	return (m.group(1), m.group(2)) if m else None
 
+def item_id(item):
+	"""The name of a sent item in /sent/<id> URLs: the moment it was queued, to the microsecond, which is
+	enough to tell the emails of one printerface apart (it queues them one at a time, on one loop)."""
+	return item['added'].strftime('%Y%m%d%H%M%S%f')
+
+def find_item(results, id):
+	"""The sent item with this id, or None (it was never sent from here, or has dropped out of the history)."""
+	for r in list(results):
+		if r.get('added') and item_id(r) == id:
+			return r
+	return None
+
 def sent_from_job(results, job_name):
 	"""The sent items made from this job, newest first, each with its job key. results is newest first."""
 	prefix = job_name + '-'
@@ -40,6 +52,23 @@ def sent_from_job(results, job_name):
 			if ref and ref[0] == job_name:
 				out.append((r, ref[1]))
 	return out
+
+def _text(reply):
+	return reply.decode('utf-8', 'replace') if isinstance(reply, bytes) else str(reply)
+
+class RecordingSMTP(smtplib.SMTP_SSL):
+	"""SMTP_SSL that remembers the server's reply to the message itself, which sendmail() doesn't return."""
+	data_reply = None
+
+	def data(self, msg):
+		self.data_reply = super().data(msg)
+		return self.data_reply
+
+	def reply_text(self):
+		if not self.data_reply:
+			return None
+		code, message = self.data_reply
+		return ('%s %s' % (code, _text(message))).strip()
 
 class JobMailer(object):
 	"""Sends queued emails one at a time, in the order they were queued, and keeps the outcome of the last
@@ -102,7 +131,8 @@ class JobMailer(object):
 		try:
 			filename = os.path.basename(work['attachment'])
 			with open(os.path.expanduser(work['attachment']), 'rb') as fileobj:
-				self.sendJobAttachment(work['body'], fileobj, filename, work['subject'], work['to'])
+				result = self.sendJobAttachment(work['body'], fileobj, filename, work['subject'], work['to']) or {}
+			work.update(result)
 			work['completed'] = datetime.datetime.now()
 			work['error'] = None
 		except Exception as e:
@@ -157,16 +187,29 @@ class JobMailer(object):
 
 		msg.attach(part)
 
-		s = smtplib.SMTP_SSL("smtp.gmail.com", 465, timeout=30)
+		s = RecordingSMTP("smtp.gmail.com", 465, timeout=30)
 		s.ehlo()
 		s.login(gmail_user, gmail_pwd)
 		err_dict = s.sendmail( config.get('Gmail', 'email_from'), email_to , msg.as_string())
 		s.set_debuglevel(2)
 		s.close()
+		# what gets kept with the sent item: the server's answer to the message (Gmail's is '250 2.0.0 OK <time> <id> - gsmtp')
+		# and any recipient it refused while taking the rest
+		return dict(sender=config.get('Gmail', 'email_from'), response=s.reply_text(),
+			refused=dict((a, '%s %s' % (code, _text(m))) for a, (code, m) in err_dict.items()))
 		
 import unittest
+import unittest.mock
 
 class TestSentItemLinks(unittest.TestCase):
+	def test_item_id_and_find_item(self):
+		mk = lambda sec: {'added': datetime.datetime(2026, 11, 19, 12, 0, sec, 123456), 'subject': str(sec)}
+		results = [mk(2), mk(1), {'subject': 'no time'}]
+		self.assertEqual('20261119120001123456', item_id(results[1]))
+		self.assertEqual('1', find_item(results, '20261119120001123456')['subject'])
+		self.assertIsNone(find_item(results, '20261119120003123456'))
+		self.assertIsNone(find_item(results, ''))
+
 	def test_job_ref(self):
 		self.assertEqual(('job-20261111-111416', 'HAR108'), job_ref('/home/printerface/printerface/data/pdf/2026/HAR108/job-20261111-111416-HAR108.pdf'))
 		self.assertEqual(('job-20150715-101010', 'plain'), job_ref('/x/data/pdf/raw/201507/job-20150715-101010-plain.pdf'))
@@ -251,6 +294,25 @@ class TestJobMailer(unittest.TestCase):
 		m = asyncio.run(go())
 		self.assertIn('not sent', m.results[0]['error'])
 		self.assertIsNotNone(m.results[0]['completed'])
+
+	def test_what_the_mail_server_said_is_kept_with_the_item(self):
+		async def go():
+			m = self.mailer()
+			m.sendJobAttachment = lambda *a: dict(sender='me@x.com', response='250 2.0.0 OK 1760 abc - gsmtp', refused={'bad@x.com': '550 no such user'})
+			m.start()
+			m.append(self.job('answered'))
+			await m.close()
+			return m
+		(r,) = asyncio.run(go()).results
+		self.assertEqual(('me@x.com', '250 2.0.0 OK 1760 abc - gsmtp', {'bad@x.com': '550 no such user'}), (r['sender'], r['response'], r['refused']))
+		self.assertEqual('b', r['body'])
+
+	def test_the_data_reply_is_remembered_by_the_smtp_connection(self):
+		s = RecordingSMTP()
+		self.assertIsNone(s.reply_text())
+		with unittest.mock.patch.object(smtplib.SMTP_SSL, 'data', return_value=(250, b'2.0.0 OK  1760 abc - gsmtp')):
+			s.data('x')
+		self.assertEqual('250 2.0.0 OK  1760 abc - gsmtp', s.reply_text())
 
 	def test_a_failure_is_recorded_and_the_next_still_goes(self):
 		def sender(subject):

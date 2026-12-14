@@ -4,8 +4,9 @@ The web server, on aiohttp.
 Pages are plain functions registered by path (`pathhandlers`), the same ones the asyncore server called:
 `handler(query_string=..., resp=...)` for GET and HEAD and `handler(query_string=..., postreq=...)` for POST,
 where the query string and the form fields arrive as {name: [values]}. A handler returns `(body, content type)`,
-with body a str, bytes or binary file object, or a `Redirect`; raising `NotFound` answers 404. Anything else is served as a file from the
-web root.
+with body a str, bytes or binary file object, or a `Redirect`; raising `NotFound` answers 404. A path registered with a trailing
+slash (`/sent/`) is a prefix: a GET or HEAD for anything under it calls the handler with the rest of the path as `subpath`.
+Anything else is served as a file from the web root.
 
 Handlers run on the event loop, one at a time, exactly as before: they and the LPD receiver share one thread, so
 the job list and the other data they touch need no locking. A handler that blocks (printing, rendering a big
@@ -127,6 +128,12 @@ class HttpServer(object):
 		path = request.path
 		query_string = urllib.parse.parse_qs(request.rel_url.raw_query_string)
 		handler = self.handlers.get(path)
+		subpath = None
+		if handler is None and request.method in ('GET', 'HEAD'):
+			for prefix, candidate in self.handlers.items():
+				if prefix.endswith('/') and path.startswith(prefix) and len(path) > len(prefix):
+					handler, subpath = candidate, urllib.parse.unquote(path[len(prefix):])
+					break
 		if request.method == 'POST':
 			if not handler:
 				return self.error(request, 404, 'Not Found')
@@ -138,7 +145,10 @@ class HttpServer(object):
 			return self.error(request, 501, 'Unsupported method (%r)' % request.method)
 		if handler:
 			gatherer = ResponseGatherer()
-			return self.run_handler(request, handler, dict(query_string=query_string, resp=gatherer), gatherer)
+			kwargs = dict(query_string=query_string, resp=gatherer)
+			if subpath is not None:
+				kwargs['subpath'] = subpath
+			return self.run_handler(request, handler, kwargs, gatherer)
 		return self.static(request, path)
 
 	def run_handler(self, request, handler, kwargs, gatherer=None):

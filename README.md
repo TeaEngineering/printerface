@@ -24,7 +24,7 @@ The following will checkout the source code, build a docker image and start an i
 
 * `lpdserver.py` implements a UNIX LPD daemon for recieving print jobs, on asyncio
 * `httpserver.py` the web server: path handlers and static files on aiohttp, handlers run on the event loop one at a time
-* `mailer.py` asynchronous mail queue to Gmail
+* `mailer.py` asynchronous mail queue to Gmail. Each sent item keeps its recipients, subject, text and the mail server's answer (Gmail's `250 2.0.0 OK ... gsmtp`, from emails sent since this was added), and has its own page, `/sent/<id>`, linked from Sent Emails and the job page
 * `docparser` recognise and parse some plain-text formats from 1990 to JSON
 * `stationery.py` format JSON to nice PDF files
 * `printing.py` printing with CUPS via `lp`, queued and run in a worker thread. A document is listed as Pending from the moment it is queued (as are emails and uploads), and settles when `lp` (or the mail server, or the website) has answered. Each document sent is recorded (job, key, printer, CUPS request id or the error) in `~/printerface/printer.pickle`, newest first and trimmed to `[Printing] result_count` (the sent emails and uploads have their own `result_count` under `[Gmail]` and `[Web]`), and listed on the job page. The file is written from the main loop only when something changed

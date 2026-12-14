@@ -1,0 +1,52 @@
+<%inherit file="bootstrap.html"/>
+<%block name="title">- Sent Email</%block>
+
+	<h3>Sent Email</h3>
+
+	<p><a href="/sent">&laquo; Sent Emails</a>
+	% if loaded:
+	| <a href="/pdf?name=${job | u}&amp;key=${key | u}">Open the job this was sent from</a>
+	% endif
+	</p>
+
+	% if item['error']:
+	<div class="alert alert-error"><strong>Not sent.</strong> ${item['error'] | h}</div>
+	% elif not item['completed']:
+	<div class="alert alert-info"><strong>Pending.</strong> Waiting to be sent.</div>
+	% else:
+	<div class="alert alert-success"><strong>Sent</strong> ${item['completed'].strftime('%d %b %Y %H:%M:%S') | h}</div>
+	% endif
+
+	<table class="table table-condensed" style="width: auto;">
+		% if item.get('sender'):
+		<tr><th>From</th><td>${item['sender'] | h}</td></tr>
+		% endif
+		<tr><th>To</th><td>${', '.join(item['to']) | h}</td></tr>
+		<tr><th>Subject</th><td>${item['subject'] | h}</td></tr>
+		<tr><th>Queued</th><td>${item['added'].strftime('%d %b %Y %H:%M:%S') | h}</td></tr>
+		<tr><th>Attachment</th><td>
+			% if loaded:
+			<a href="/pdf?name=${job | u}&amp;key=${key | u}">${filename | h}</a>
+			% else:
+			${filename | h} <span class="muted">${'(the job is no longer loaded)' if job else ''}</span>
+			% endif
+		</td></tr>
+		<tr><th>Mail server</th><td>
+			% if item.get('response'):
+			<code>${item['response'] | h}</code>
+			% elif item['completed'] and not item['error']:
+			<span class="muted">Not recorded: the server's answer is only kept for emails sent since this was added.</span>
+			% else:
+			<span class="muted">No answer</span>
+			% endif
+		</td></tr>
+		% if item.get('refused'):
+		<tr class="error"><th>Refused</th><td>
+			% for address, why in item['refused'].items():
+			${address | h}: ${why | h}<br>
+			% endfor
+		</td></tr>
+		% endif
+	</table>
+
+	<pre style="white-space: pre-wrap;">${item['body'] | h}</pre>

@@ -83,7 +83,7 @@
 			<td>${item['added']}</td>
 			<td><a href="/pdf?name=${job['name'] | u}&amp;key=${item_key | u}">${item_key | h}</a></td>
 			<td>${', '.join(item['to']) | h}</td>
-			<td>${item['subject'] | h}</td>
+			<td><a href="/sent/${sent_id(item) | u}" title="See what was sent">${item['subject'] | h}</a></td>
 			<td>${item['error'] or ('Pending' if not item['completed'] else '') | h}</td>
 		</tr>
 		% endfor
