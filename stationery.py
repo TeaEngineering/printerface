@@ -471,6 +471,9 @@ class DocFormatter(object):
 			c.save()
 			rendered_pdfs[ (acc,) ] = os.path.relpath(p, self.jobdir)
 
+		if quotation:
+			return rendered_pdfs, ('Group',)         # an estimate is not booked, so there is no copy for accounts
+
 		p = os.path.join(self.jobdir, ctx['ts'].strftime('%Y'), 'accounts', "%s-%s.pdf" % (ctx['name'], 'accounts'))
 		self.create_dirs(p)
 		c = canvas.Canvas(p, pagesize=A4)
@@ -868,15 +871,15 @@ class TestStationery(unittest.TestCase):
 			tot_net='600.00', tot_vat='120.00', tot_due='720.00')
 		ctx['parsed'] = {'SMP109': [order]}
 		p = self.formatter.format(ctx)
-		self.assertEqual(({('SMP109',): '2027/SMP109/blahq-SMP109.pdf', ('accounts',): '2027/accounts/blahq-accounts.pdf'}, ('Group',)), p)
+		self.assertEqual(({('SMP109',): '2027/SMP109/blahq-SMP109.pdf'}, ('Group',)), p)      # one PDF: no accounts copy
+		self.assertFalse(os.path.exists(os.path.join(self.tmp, 'pdf', '2027', 'accounts')))
 		from pypdf import PdfReader
-		for name, mark in (('SMP109', 'CUSTOMER COPY'), ('accounts', 'ACCOUNTS COPY')):
-			(page,) = PdfReader(os.path.join(self.tmp, 'pdf', '2027', name, 'blahq-%s.pdf' % name)).pages
-			text = page.extract_text()
-			for expected in ('QUOTATION', 'VAT AT CURRENT RATE', 'TOTAL INC. VAT', '720.00', mark):
-				self.assertIn(expected, text)
-			for absent in ('AMOUNT DUE', 'VAT RATE'):
-				self.assertNotIn(absent, text)
+		(page,) = PdfReader(os.path.join(self.tmp, 'pdf', '2027', 'SMP109', 'blahq-SMP109.pdf')).pages
+		text = page.extract_text()
+		for expected in ('QUOTATION', 'VAT AT CURRENT RATE', 'TOTAL INC. VAT', '720.00', 'CUSTOMER COPY'):
+			self.assertIn(expected, text)
+		for absent in ('AMOUNT DUE', 'VAT RATE', 'ACCOUNTS COPY'):
+			self.assertNotIn(absent, text)
 
 	def test_picklist(self):
 		ctx = {}

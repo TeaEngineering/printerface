@@ -244,7 +244,7 @@ class TestPrinterface(unittest.TestCase):
 		self.assertEqual(('Quotatns', 'quotation'), (j['doctype'], j['templ']))
 		(page,) = j['parsed']['BRA132']
 		self.assertEqual(('366909', '547.68', '109.53', '657.21'), (page['doc_num'], page['tot_net'], page['tot_vat'], page['tot_due']))
-		self.assertEqual({('BRA132',), ('accounts',)}, set(j['groupfiles']))
+		self.assertEqual({('BRA132',)}, set(j['groupfiles']))               # no accounts copy of a quotation
 		for rel in j['groupfiles'].values():
 			self.assertTrue(os.path.getsize(main.pdfdir + rel) > 1000, rel)
 		self.assertEqual(('ANN EXAMPLE',), main.email_accounts['BRA132'][:1])
