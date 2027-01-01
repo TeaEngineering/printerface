@@ -882,14 +882,14 @@ class TestStationery(unittest.TestCase):
 		(page,) = PdfReader(os.path.join(self.tmp, 'pdf', '2027', 'SMP109', 'blahq-SMP109.pdf')).pages
 		text = page.extract_text()
 		for expected in ('QUOTATION', 'VAT AT CURRENT RATE', 'TOTAL INC. VAT', '720.00', 'CUSTOMER COPY',
-				'Quotations are valid for 30 days from the date above. Delivery costs may vary. This is not a VAT Invoice.',
-				'Changes in HMRC Excise Duty rates will invalidate this quotation if they come into force before invoicing.'):
+				'This quotation is valid for 30 days from the date above. Delivery charges may vary. This is not a VAT invoice.',
+				'Prices will be adjusted for any change in UK excise duty or VAT rates that comes into force before invoicing.'):
 			self.assertIn(expected, text)
 		where = {}
-		page.extract_text(visitor_text=lambda t, cm_, tm, font, size: where.update({k: tm[5] for k in ('not a VAT Invoice', 'Excise Duty', 'All goods sold') if k in t}))
-		self.assertGreater(where['not a VAT Invoice'], where['All goods sold'])             # above the terms
-		self.assertGreater(where['not a VAT Invoice'], where['Excise Duty'])                # the notice's own lines, top to bottom
-		self.assertGreater(where['Excise Duty'], where['All goods sold'])
+		page.extract_text(visitor_text=lambda t, cm_, tm, font, size: where.update({k: tm[5] for k in ('not a VAT invoice', 'excise duty', 'All goods sold') if k in t}))
+		self.assertGreater(where['not a VAT invoice'], where['All goods sold'])             # above the terms
+		self.assertGreater(where['not a VAT invoice'], where['excise duty'])                # the notice's own lines, top to bottom
+		self.assertGreater(where['excise duty'], where['All goods sold'])
 		for absent in ('AMOUNT DUE', 'VAT RATE', 'ACCOUNTS COPY'):
 			self.assertNotIn(absent, text)
 
