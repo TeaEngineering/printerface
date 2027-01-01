@@ -4,6 +4,7 @@ import sys
 import os
 import itertools
 import collections
+import decimal
 from textutil import split_lines
 
 jobdir = os.path.expanduser("~/printerface/pickle/")
@@ -15,6 +16,11 @@ colours = itertools.cycle([colorsys.hsv_to_rgb(*x) for x in HSV_tuples])
 
 def field(col, r, c, w=10, h=1, t='??'):
 	col.append(dict(r=r,c=c,w=w,h=h,t=t,line=r,rgb=next(colours)))
+
+def unplus(amount):
+	"""An amount without the + that quotations print in front of it."""
+	amount = amount.strip()
+	return amount[1:] if amount.startswith('+') else amount
 
 class DocParser(object):
 	def parse(self, job):
@@ -80,6 +86,59 @@ class DocParser(object):
 
 			all_fields += fs
 			extracted = self.populate(lines, fs)
+			page_data.setdefault(extracted['accno'], []).append(extracted)
+
+		return (all_fields, page_data)
+
+	def extractQuotation(self, job, lines, dims):
+		"""A quotation has the page and header of an invoice, with these differences: its number is on the line
+		below where an invoice's is (the line above has a fragment of something else), the descriptions start one
+		column earlier, and there is no VAT summary, only the total of the lines (`tot_net`) and the total
+		inclusive of VAT at the current rate (`tot_due`), both on the last line of the page. `tot_vat` is worked out
+		as their difference. The + sign it prints before amounts is dropped."""
+		(rows, cols) = dims
+		all_fields = []
+		page_data = collections.OrderedDict()
+
+		pages = (rows-48)//48
+		for page in range(pages):
+			line =(page+1) * 48
+			fs = []
+			field(fs, line+0, 0,w=20,t='doctype')
+			field(fs, line+0, 95,w=10,t='date')
+			field(fs, line+2, 95,w=10,t='page')
+			field(fs, line+5, 95,w=10,t='doc_num')
+			field(fs, line+8, 12,w=38,h=6,t='addr_invoice')
+			field(fs, line+8, 66,w=38,h=6,t='addr_delivery')
+			field(fs, line+15,75,t='instructions',w=30,h=2)
+			field(fs, line+16,0,w=8,t='accno')
+			field(fs, line+16,9,w=10,t='custref')
+			field(fs, line+16,20,w=7,t='ourref')
+			field(fs, line+16,28,w=8,t='ord_date')
+			field(fs, line+16,66,w=8,t='req_date')
+			field(fs, line+16,39,w=26,t='salesperson')
+
+			field(fs, line+19,0,w=15,t='prod_code',h=18)
+			field(fs, line+19,18,w=30,t='prod_desc',h=18)
+			field(fs, line+19,55,w=6, t='prod_qty',h=18)
+			field(fs, line+19,64,w=9,t='prod_price',h=18)
+			field(fs, line+19,75,w=5,t='prod_unit',h=18)
+			field(fs, line+19,81,w=6,t='prod_blank',h=18)
+			field(fs, line+19,90,w=11,t='prod_net',h=18)
+			field(fs, line+19,103,w=2,t='prod_vcode',h=18)
+
+			field(fs, line+42, 27, w=12, t='tot_due')
+			field(fs, line+42, 89, w=12, t='tot_net')
+
+			all_fields += fs
+			extracted = self.populate(lines, fs)
+			extracted['prod_net'] = '\n'.join(unplus(x) for x in extracted['prod_net'].split('\n'))
+			extracted['tot_net'] = unplus(extracted['tot_net'])
+			extracted['tot_due'] = unplus(extracted['tot_due'])
+			try:
+				extracted['tot_vat'] = str(decimal.Decimal(extracted['tot_due']) - decimal.Decimal(extracted['tot_net']))
+			except decimal.InvalidOperation:
+				extracted['tot_vat'] = ''
 			page_data.setdefault(extracted['accno'], []).append(extracted)
 
 		return (all_fields, page_data)

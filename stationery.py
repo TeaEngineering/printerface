@@ -196,7 +196,9 @@ def deliveryNotePage(c, ctx, mark):
 
 	c.showPage()
 
-def accountNotePage(c, ctx, mark):
+def accountNotePage(c, ctx, mark, quotation=False):
+	"""An invoice or credit note page. A quotation is the same page worded as an estimate, with no VAT summary
+	(there is none on the quotation) and the VAT worked out at the rate of the day."""
 
 	# move the origin up and to the left
 	c.setFillColorRGB(0,0,0)
@@ -224,8 +226,12 @@ def accountNotePage(c, ctx, mark):
 
 	w = 8.0*cm
 	(x, y) = leftBox(c, pagewidth-w, y0, w=w, title='TOTAL NET', content=ctx['tot_net'], colfmt='dr')
-	(x, y) = leftBox(c, pagewidth-w, y,  w=w, title='TOTAL VAT', content=ctx['tot_vat'], colfmt='dr')
-	(x, y) = leftBox(c, pagewidth-w, y,  w=w, title='AMOUNT DUE', content=ctx['tot_due'], colfmt='dr')
+	(x, y) = leftBox(c, pagewidth-w, y,  w=w, title='VAT AT CURRENT RATE' if quotation else 'TOTAL VAT', content=ctx['tot_vat'], colfmt='dr')
+	(x, y) = leftBox(c, pagewidth-w, y,  w=w, title='TOTAL INC. VAT' if quotation else 'AMOUNT DUE', content=ctx['tot_due'], colfmt='dr')
+
+	if quotation:
+		c.showPage()
+		return
 
 	y = y0 - vpad
 	h = 2.4*cm
@@ -451,7 +457,7 @@ class DocFormatter(object):
 	def plainFormat(self, ctx):
 		return self.writeRaw( ctx )
 
-	def writeInvoice(self, ctx ):
+	def writeInvoice(self, ctx, quotation=False):
 		rendered_pdfs = {}
 
 		for (acc,v) in ctx['parsed'].items():
@@ -460,7 +466,7 @@ class DocFormatter(object):
 			c = canvas.Canvas(p, pagesize=A4)
 
 			for page in v:
-				accountNotePage(c, page, 'CUSTOMER COPY')
+				accountNotePage(c, page, 'CUSTOMER COPY', quotation=quotation)
 
 			c.save()
 			rendered_pdfs[ (acc,) ] = os.path.relpath(p, self.jobdir)
@@ -475,7 +481,7 @@ class DocFormatter(object):
 				pages_by_docnum.setdefault(page['doc_num'], []).append(page)
 		for k in reversed(sorted(pages_by_docnum.keys())):
 			for page in pages_by_docnum[k]:
-				accountNotePage(c, page, 'ACCOUNTS COPY')
+				accountNotePage(c, page, 'ACCOUNTS COPY', quotation=quotation)
 
 		c.save()
 		rendered_pdfs[ ('accounts',) ] = os.path.relpath(p, self.jobdir)
@@ -546,6 +552,9 @@ class DocFormatter(object):
 
 	def writeCrednote(self, ctx):
 		return self.writeInvoice(ctx)
+
+	def writeQuotation(self, ctx):
+		return self.writeInvoice(ctx, quotation=True)
 
 	def writeStatement(self, ctx):
 		rendered_pdfs = {}
@@ -850,6 +859,24 @@ class TestStationery(unittest.TestCase):
 		ctx['parsed'] = { 'SMP109': s}
 		p = self.formatter.format(ctx)
 		self.assertEqual( ({('SMP109',): '2014/SMP109/blahcn-SMP109.pdf', ('accounts',): '2014/accounts/blahcn-accounts.pdf'}, ('Group',) ),  p)
+
+	def test_quotation(self):
+		# the invoice page, worded as an estimate and with no VAT summary
+		ctx = {'templ': 'quotation', 'name': 'blahq', 'doctype': 'Quotatns', 'ts': datetime(2027, 1, 1, 18, 0, 0, 0)}
+		order = dict(self.chuff, doctype='QUOTATION', page='1', prod_code='SMP109\n', prod_desc='CH CHEESY BOISES Bord Sec   07\n', prod_qty='3\n',
+			prod_unit='BOTT\n', prod_price='200.00\n', prod_blank='\n', prod_net='600.00\n', prod_vcode='5\n',
+			tot_net='600.00', tot_vat='120.00', tot_due='720.00')
+		ctx['parsed'] = {'SMP109': [order]}
+		p = self.formatter.format(ctx)
+		self.assertEqual(({('SMP109',): '2027/SMP109/blahq-SMP109.pdf', ('accounts',): '2027/accounts/blahq-accounts.pdf'}, ('Group',)), p)
+		from pypdf import PdfReader
+		for name, mark in (('SMP109', 'CUSTOMER COPY'), ('accounts', 'ACCOUNTS COPY')):
+			(page,) = PdfReader(os.path.join(self.tmp, 'pdf', '2027', name, 'blahq-%s.pdf' % name)).pages
+			text = page.extract_text()
+			for expected in ('QUOTATION', 'VAT AT CURRENT RATE', 'TOTAL INC. VAT', '720.00', mark):
+				self.assertIn(expected, text)
+			for absent in ('AMOUNT DUE', 'VAT RATE'):
+				self.assertNotIn(absent, text)
 
 	def test_picklist(self):
 		ctx = {}
