@@ -58,7 +58,7 @@ against a copy of the data on other ports (`lpd_port` and `http_port` in `defaul
 
 `defaults.cfg` lists every setting; `~/printerface/email.cfg` overrides what you need to, under the same section names:
 
-* `[Stationery]` how documents are drawn: the company details, terms and logos on the PDFs. Settings > Stationery lists the values in use
+* `[Stationery]` how documents are drawn: the company details, terms and logos on the PDFs. `quotation_terms` is the notice printed above the terms on a quotation. Settings > Stationery lists the values in use
 * `[Printing]` what is done with documents once drawn: `auto_types` and `auto_printer` for printing on arrival, and `result_count` for the printed history
 * `[Web]` the website documents are uploaded to (`base_url`, `api_key`), `auto_types` for uploading on arrival, and `result_count` for the upload history
 * `[Main]` also has `brand`, the name at the left of the menu bar and in page titles (default `Printerface`), which is a way to tell instances apart
