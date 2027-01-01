@@ -230,6 +230,11 @@ def accountNotePage(c, ctx, mark, quotation=False):
 	(x, y) = leftBox(c, pagewidth-w, y,  w=w, title='TOTAL INC. VAT' if quotation else 'AMOUNT DUE', content=ctx['tot_due'], colfmt='dr')
 
 	if quotation:
+		# the notice sits just above the terms at the foot of the page; \n in the setting starts a new line
+		c.setFont("Helvetica", 10)
+		lines = config.get('Stationery', 'quotation_terms').split("\\n")
+		for n, line in enumerate(reversed(lines)):
+			c.drawString(0, 0.40*cm + 0.5*cm*(n + 1), line)
 		c.showPage()
 		return
 
@@ -876,8 +881,12 @@ class TestStationery(unittest.TestCase):
 		from pypdf import PdfReader
 		(page,) = PdfReader(os.path.join(self.tmp, 'pdf', '2027', 'SMP109', 'blahq-SMP109.pdf')).pages
 		text = page.extract_text()
-		for expected in ('QUOTATION', 'VAT AT CURRENT RATE', 'TOTAL INC. VAT', '720.00', 'CUSTOMER COPY'):
+		for expected in ('QUOTATION', 'VAT AT CURRENT RATE', 'TOTAL INC. VAT', '720.00', 'CUSTOMER COPY',
+				'Quotations are valid for 30 days. Delivery costs may vary. This is not a VAT Invoice.'):
 			self.assertIn(expected, text)
+		where = {}
+		page.extract_text(visitor_text=lambda t, cm_, tm, font, size: where.update({k: tm[5] for k in ('not a VAT Invoice', 'All goods sold') if k in t}))
+		self.assertGreater(where['not a VAT Invoice'], where['All goods sold'])             # above the terms
 		for absent in ('AMOUNT DUE', 'VAT RATE', 'ACCOUNTS COPY'):
 			self.assertNotIn(absent, text)
 
