@@ -59,6 +59,8 @@ def make_invoice(doc_num='12345', acc='ACC001', pages=2, doc_nums=None, totals=N
 		lines[base + 47] = lines[base + 47][:100] + '\x0c'
 	return '\r\n'.join(lines) + '\r\n'
 
+from test_docparser import make_quotation
+
 def lpr(port, queue, control, data):
 	"""Minimal RFC 1179 'receive a printer job' client. control is str, data is bytes."""
 	s = socket.create_connection(('127.0.0.1', port), timeout=10)
@@ -231,6 +233,26 @@ class TestPrinterface(unittest.TestCase):
 		self.assertEqual('123.45', pages[0]['tot_due'].strip())
 		self.assertEqual(('ACME WINES LTD',), main.email_accounts['ACC001'])
 		self.assertEqual({('ACC001',), ('accounts',)}, set(j['groupfiles']))
+
+	def test_a_quotation_is_parsed_and_drawn_like_an_invoice(self):
+		before = len(main.jobs)
+		lpr(self.lpd_port, 'RAW', 'Hlocalhost\nPtester\nJQuotatns\nldfA001testhost\n', make_quotation().encode('latin-1'))
+		deadline = time.time() + 20
+		while len(main.jobs) == before and time.time() < deadline:
+			time.sleep(0.05)
+		j = main.jobs[0]
+		self.assertEqual(('Quotatns', 'quotation'), (j['doctype'], j['templ']))
+		(page,) = j['parsed']['BRA132']
+		self.assertEqual(('366909', '547.68', '109.53', '657.21'), (page['doc_num'], page['tot_net'], page['tot_vat'], page['tot_due']))
+		self.assertEqual({('BRA132',), ('accounts',)}, set(j['groupfiles']))
+		for rel in j['groupfiles'].values():
+			self.assertTrue(os.path.getsize(main.pdfdir + rel) > 1000, rel)
+		self.assertEqual(('ANN EXAMPLE',), main.email_accounts['BRA132'][:1])
+		body = self.get('/pdf?name=%s&key=BRA132' % j['name'])[1]
+		self.assertNotIn(b'Mako Runtime Error', body)
+		self.assertNotIn(b'Upload to website', body)                        # not a kind that is uploaded
+		self.assertIn(b'templ=quotation', self.get('/home')[1])             # and it can be filtered for
+		self.assertIn(j['name'].encode(), self.get('/recent?templ=quotation')[1])
 
 	def test_job_pickle_is_protocol_2_and_recoverable(self):
 		j = self.send_invoice()

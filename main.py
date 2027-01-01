@@ -320,6 +320,7 @@ def identify(j):
 			'Sttments': 'statement',
 			'Delvnote':'delnote',
 			'Cr-note':'crednote',
+			'Quotatns':'quotation',
 			'Invoice':'invoice',
 			'P order':'purchase',
 			'Rem Advs':'remittance',
